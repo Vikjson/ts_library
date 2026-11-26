@@ -127,4 +127,23 @@ public class LoginLogoutIntegrationTest {
         assertThat(finalResponse.statusCode()).isEqualTo(200);
         assertThat(finalResponse.body()).isEqualTo("[]");
     }
+
+    @Test
+    public void shouldNotLoginWithInvalidCredentials(int serverPort)
+            throws IOException, InterruptedException {
+
+        HttpClient client = createClient();
+
+        // user has written incorrect password
+        HttpResponse<String> loginResponse = login(client, serverPort, "test", "wrongPassword");
+
+        assertThat(loginResponse.statusCode()).isEqualTo(401);
+        assertThat(loginResponse.body()).isEqualTo("[]");
+
+        // Check that the uesr is not logged in
+        HttpResponse<String> checkResponse = sendGet(client, serverPort, "/login/check");
+
+        assertThat(checkResponse.statusCode()).isEqualTo(200);
+        assertThat(checkResponse.body()).isEqualTo("[]");
+    }
 }
