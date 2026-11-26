@@ -1,8 +1,5 @@
 package se.yrgo.libraryapp.integrations;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.fail;
-
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -20,6 +17,13 @@ import io.jooby.JoobyTest;
 import org.junit.jupiter.api.AfterAll;
 import se.yrgo.libraryapp.App;
 
+import java.net.CookieManager;
+import java.net.CookiePolicy;
+import java.net.http.HttpRequest.BodyPublishers;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 @Tag("integration")
 @Testcontainers
 @JoobyTest(value = App.class, factoryMethod = "createApp")
@@ -27,18 +31,55 @@ public class LoginLogoutIntegrationTest {
     @Container
     private static MySQLContainer<?> mySQLContainer = new MySQLContainer<>("mysql:8.0.29");
 
+    private HttpClient createClient() {
+        CookieManager cookieManager = new CookieManager();
+        cookieManager.setCookiePolicy(CookiePolicy.ACCEPT_ALL);
+
+        return HttpClient.newBuilder()
+                .cookieHandler(cookieManager)
+                .build();
+    }
+
+    private HttpResponse<String> sendGet(
+            HttpClient client, int serverPort, String path)
+            throws IOException, InterruptedException {
+
+        HttpRequest request = HttpRequest.newBuilder(
+                URI.create("http://localhost:" + serverPort + path))
+                .GET()
+                .build();
+
+        return client.send(request, BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> login(
+            HttpClient client, int serverPort,
+            String username, String password)
+            throws IOException, InterruptedException {
+
+        String json = String.format(
+                "{\"username\":\"%s\",\"password\":\"%s\"}",
+                username, password);
+
+        HttpRequest request = HttpRequest.newBuilder(
+                URI.create("http://localhost:" + serverPort + "/login"))
+                .header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString(json))
+                .build();
+
+        return client.send(request, BodyHandlers.ofString());
+    }
+
     @Test
-    public void alwaysOkToLogout(int serverPort) throws IOException {
-        try {
-            HttpClient client = HttpClient.newHttpClient();
-            HttpRequest req = HttpRequest.newBuilder(URI.create("http://localhost:" +
-                    serverPort + "/logout")).build();
-            HttpResponse<String> resp = client.send(req, BodyHandlers.ofString());
-            assertEquals("", resp.body());
-            assertEquals(HttpURLConnection.HTTP_OK, resp.statusCode());
-        } catch (IllegalArgumentException | InterruptedException ex) {
-            fail(ex);
-        }
+    public void alwaysOkToLogout(int serverPort)
+            throws IOException, InterruptedException {
+
+        HttpClient client = createClient();
+
+        HttpResponse<String> response = sendGet(client, serverPort, "/logout");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEmpty();
     }
 
     public static App createApp() {
@@ -54,5 +95,36 @@ public class LoginLogoutIntegrationTest {
         System.clearProperty("db.url");
         System.clearProperty("db.user");
         System.clearProperty("db.password");
+    }
+
+    @Test
+    public void shouldLoginAndLogout(int serverPort)
+            throws IOException, InterruptedException {
+
+        HttpClient client = createClient();
+
+        // Login
+        HttpResponse<String> loginResponse = login(client, serverPort, "test", "yrgoP4ssword");
+
+        assertThat(loginResponse.statusCode()).isEqualTo(200);
+        assertThat(loginResponse.body()).isNotEmpty().isNotEqualTo("[]");
+
+        // Check that the user is logged in
+        HttpResponse<String> checkResponse = sendGet(client, serverPort, "/login/check");
+
+        assertThat(checkResponse.statusCode()).isEqualTo(200);
+        assertThat(checkResponse.body()).isEqualTo(loginResponse.body());
+
+        // Logout
+        HttpResponse<String> logoutResponse = sendGet(client, serverPort, "/logout");
+
+        assertThat(logoutResponse.statusCode()).isEqualTo(200);
+        assertThat(logoutResponse.body()).isEmpty();
+
+        // Check that the user is logged out
+        HttpResponse<String> finalResponse = sendGet(client, serverPort, "/login/check");
+
+        assertThat(finalResponse.statusCode()).isEqualTo(200);
+        assertThat(finalResponse.body()).isEqualTo("[]");
     }
 }
